@@ -98,3 +98,55 @@ Seeded with the repository's browser seed, plus `editor` (CP, view and save Samp
 - Every MCP path was checked: the serializer hook, the override tool, and the native field tools. Lower roles and logged-out users are denied live. Hidden or unrequested fields are never added, public output is unchanged, and no voter identity data is returned.
 - Craft core quirk, not a plugin defect: after a rejected `configuration_update`, the same long-running MCP session can show the rejected value until the process restarts. Craft's native `Fields::update()` changes the cached field before validating. Nothing is saved.
 - Existing plugin behavior, not new here: saving an entry stores its full effective configuration. If an admin later turns on `allowEditorOverrides`, those stored values take effect. MCP saves behave the same as control-panel saves.
+
+
+## 2026-11-24 — independent review and verification (turn 3)
+
+Reviewed the complete branch against `main` (`b7ec5d0`), including `3077309` from the prior review. The branch already contained the required rebase; the tree was clean. Only `agent/mcp-support` and `main` are local branches. No merge, push, deployment, release, or UI change was performed. The supplied Hub instructions apply; there is no repository-local AGENTS.md.
+
+### Finding and fix
+
+**Medium functional defect, found by Claude and independently confirmed:** Likes exposed the legacy `emojiIcon` alias in `editableOverrides`, but a patch to it was masked by the existing `likeEmojiIcon` and `dislikeEmojiIcon` values. An agent could receive success with no effective change. Commit `230b2ed` removes the alias from writable keys, keeps it in read configuration for compatibility, documents the canonical keys, and adds a regression test proving both canonical icons change and the alias is rejected. No security vulnerability was identified in this finding.
+
+Applied the `dual-review` skill. Claude reviewed the full branch and then the fix; the fix, unit test and README were accepted. Its follow-up findings concerned a deliberately temporary, untracked evidence script (machine-specific paths, an ignored helper, and mutation of disposable fixtures). That script was removed, never committed, and is archived with its helper in the runner report for reproduction. Codex CLI could not run its extra review because its trust check rejected the checkout before starting; the primary agent performed its own source review. Raw reviewer reports: `report-dir/review/claude-full-branch.md` and `claude-fix.md`.
+
+### Requirements and claims
+
+| Claim | Result and current evidence |
+| --- | --- |
+| Branch includes released security/test setup | Verified: `main` is an ancestor of HEAD; the feature diff does not rebuild base functionality. |
+| Native behavior checked before adding tools | Verified again by 3 real native-serializer unit cases: native fields are configuration JSON strings, then the hook supplies clean totals. Native field settings tools remain in use. |
+| Ratings/Likes/Favorites structured totals, no voter identities | Verified: database integration checks all three and seeds a guest hash that must not appear; unit tests also cover requested/hidden fields and unchanged public output. |
+| Field settings read/change with CP validation and permissions | Verified: native-tool unit tests for all types, admin/denied authorization cases, and database persistence/invalid icon rejection. HTTP discovery additionally requires an admin-scoped token for configuration tools. Prior turn's live role transcripts remain historical evidence, not new runs. |
+| Per-entry override saves and permission denials | Verified: real editor save/reload, denied viewer and anonymous calls, invalid value rejection; unit checks CP access, entry view/save, field editability and override switches. HTTP write-scoped save works and read-scoped calls are denied. |
+| HTTP token scopes | Verified with short-lived personal access tokens issued by Craft OAuth for the disposable admin: no token gives 401; read/write/admin expose 19/43/70 tools; override tool absent for read and present for write/admin; configuration update absent for read/write and present for admin. A read token's direct write call is rejected. Canonical Likes icon changes succeed and the legacy alias is rejected. `http-mcp.json` contains responses, no access tokens. |
+| Browser claims | Verified with 25 existing Playwright tests: normal/deferred voting and persistence, guest/member sign-in behavior, moderation access/deletion, CSRF and invalid-target rejection, hostile editor content, concurrency, phone widgets, and CP settings/editor loads. Additional screenshot phase loaded 12 main paths at 1440px and 390px with no page errors or HTTP errors (24 screenshots). |
+| Both Craft native tool spellings | Source design does not compare names; current runs use 5.12.3. Earlier 5.12.0 serializer overlay is historical focused evidence. Full 5.12.0 install remains **not checked**. |
+| Draft/multisite/conditional/read-only layout MCP restrictions in a database | **Not checked** beyond existing mocked tests/source delegation. Browser rejection of public votes on draft/invalid entries is a separate, passing check. |
+| OAuth browser consent / authorization-code flow | **Not checked**. The HTTP check uses real bearer validation and scope enforcement, with personal access tokens; it does not automate client registration, consent or PKCE. |
+
+### Commands and results
+
+All commands ran in this worktree on PHP 8.2 / Craft 5.12.3. Docker commands use `COMPOSE_PROJECT_NAME=engagement-mcp-support ENGAGEMENT_BROWSER_PORT=8099`. The database has no published port; web access is loopback only.
+
+- `tests/docker/run root composer test:unit` — PASS, **60 tests / 208 assertions** after the fix (59 / 202 before it).
+- `tests/docker/run integration` — PASS, **19 tests / 77 assertions** both before and after the fix. Initial cold start hit connection refused while MySQL was starting; retry succeeded without code changes.
+- `tests/docker/run root vendor/bin/phpstan analyse --memory-limit=1G --no-progress` — PASS, no errors after the fix.
+- `tests/docker/run root vendor/bin/ecs check src/mcp tests/integration/McpIntegrationTest.php tests/unit/McpTest.php --no-progress-bar` — PASS; changed MCP and unit files rechecked after the fix, also clean.
+- `npm ci --cache /tmp/engagement-npm-cache` — PASS.
+- `ENGAGEMENT_TEST_RUNTIME=docker PLAYWRIGHT_BROWSERS_PATH=/tmp/engagement-browsers npm run test:browser` — PASS, **25 tests**.
+- Same environment, `npx playwright test tests/browser/review-verification.spec.ts` — final HTTP probe PASS, **1 test**. Temporary spec/helper archived under `report-dir/review/`; copy them back to their original paths to reproduce. Earlier attempts reached all screenshot assertions but failed in the ad hoc HTTP setup (missing project-config flush, an invalid debug method, and missing MCP initialization); those were harness errors and were corrected. No plugin code was changed for them.
+- `tests/docker/run root composer audit --locked --format=json` and `tests/docker/run php /usr/local/bin/composer audit --locked --format=json` — PASS, no advisories or abandoned packages in either installed resolution.
+- `npm audit --package-lock-only --json` — PASS, 0 vulnerabilities.
+- `git diff --check` — PASS before documentation commit.
+
+Report directory: `/home/jake-trapp/.local/state/agent-runner/reports/22c7d9f8bb6a4d16a25239b428b3f936`.
+Screenshots: `screenshots/{1440,390}-{0..11}.png`; indices correspond to overview, rating/like/favorite moderation, plugin settings, four field editors, published entry editor, published frontend, and plain frontend. UI changes remain outside the original brief, so no before/after design edits were made. Representative screenshots were visually inspected; full-page tables retain their existing horizontal layout on phones.
+
+### Security review and limits
+
+Reviewed the MCP boundaries and the existing public controllers, moderation authorization, query builders, settings validators, session HMAC helper, SVG/color sanitization and script serialization. Database inputs use query parameters or typed/allowlisted SQL fragments; public actions retain POST/CSRF validation and published-target checks; moderation requires CP/plugin access and separate delete permission. MCP adds no route, shell/file operation, credential store or identity output. Existing unit/integration/browser security checks above pass. This is source review and targeted testing, not a claim of exhaustive penetration testing.
+
+A targeted secret-signature history scan (`git log --all --name-only -G` for private-key/AWS/GitHub/OpenAI token forms), tracked configuration review, and source logging review found no matching credential material in this repository. Only generated disposable credentials/tokens were used; none were committed or included in `http-mcp.json`. No production credentials were rotated or revoked. Dependency audits are clean for the installed 5.12.3 resolutions, not a promise about every supported Craft version.
+
+Remaining verification gaps are listed above; `verified` remains false. The small Likes correction and its regression test are the only production-code/test changes this turn and should be included in Jake's final independent review.

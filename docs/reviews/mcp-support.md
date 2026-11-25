@@ -1,45 +1,44 @@
 # MCP support for Engagement fields
 
 ## Summary
-Agents using Craft's MCP server can now read clean Engagement totals and settings, change field settings with admin rights, and save per-entry overrides when they're allowed to edit that entry.
+Agents can read structured Engagement totals and settings and save permitted entry overrides through Craft MCP; independent review fixed one ineffective Likes icon override.
 
 ## Changed
-- `elements_get` and `elements_list` return each Engagement field as an object, instead of Craft's default JSON string:
-  - Ratings: average and vote count
-  - Likes: like and dislike counts
-  - Favorites: favorite count
-  - all three: the settings in effect for the entry, and which overrides may be edited
-- Field settings (guest handling, icon mode, defaults, override switches) are read and changed with Craft's own `configuration_get` and `configuration_update` tools. They follow the control panel's admin and `allowAdminChanges` rules and use the field's control-panel validation.
-- New tool `engagement_update_overrides` saves partial per-entry overrides directly. It needs control-panel access, view and save rights on the entry, and an editable field, and it respects the field's override switches.
-- No guest session hashes, voter IDs or per-user vote data are exposed. Does not use MCP Review. No moderation tool and no UI changes.
-- Works with both tool spellings (5.12.0 `elements.get`, 5.12.1+ `elements_get`). Engagement never matches tool names.
-- MCP usage is documented in the README's "MCP support" section.
+- Ratings, Likes and Favorites return clean totals, effective settings and allowed override keys through native element tools, without voter identities.
+- Craft's native configuration tools manage field settings with admin permissions, admin-change restrictions and CP validators.
+- `engagement_update_overrides` saves directly after entry, site, field-editability and override-switch checks.
+- Likes now rejects the legacy `emojiIcon` write alias; use `likeEmojiIcon` and `dislikeEmojiIcon`. Reads retain the alias.
+- README documents the tools, permissions and keys. Branch already includes released 1.1.0 via rebase onto `main`.
 
-Implementation: `src/mcp/Integration.php` hooks Craft's `ElementSerializer::EVENT_SERIALIZING` and registers the tool. `src/mcp/FieldData.php` builds the read model and validates overrides. `src/mcp/Overrides.php` is the tool. `src/Plugin.php` registers these only when the MCP classes exist (Craft 5.12+).
+Implementation follows outcomes: three small classes under `src/mcp/`, a version-guarded registration in `src/Plugin.php`, and unit/database tests. No UI, moderation-MCP or release changes.
 
 ## Risks
-- OAuth HTTP access was not tried live; only stdio `craft mcp/serve` was. Craft's source requires the write scope for this tool and the admin scope for field settings.
-- Drafts, multisite, and conditional or read-only layouts are covered by mocked unit tests only, not a live database.
-- A full Craft 5.12.0 install was not tested. Live checks ran on 5.12.3 and unit tests on 5.12.1.
-- Craft core quirk: after a rejected field-settings update, the same MCP session can show the rejected value until it restarts. Nothing is saved.
-- Existing behavior: entry saves (control panel or MCP) store the full effective configuration. Turning on `allowEditorOverrides` later makes those stored values take effect.
-- `main` gitignores `docs/`, so these agent notes may be dropped on merge.
+- OAuth browser consent/PKCE was not automated. HTTP bearer authentication and read/write/admin scope enforcement were tested with short-lived disposable personal access tokens.
+- Draft, multisite, conditional and read-only field-layout MCP restrictions have mocked/source coverage, not database-backed coverage.
+- Full Craft 5.12.0 installation remains untested; earlier serializer overlay and name-independent integration provide focused compatibility evidence. Current tests use 5.12.3.
+- Craft can show rejected field settings in the same session's cache until restart; no rejected value is saved. Existing entry saves store effective configuration, which can later take effect when overrides are enabled.
+- Turn-three correction `230b2ed` and its regression test should be included in Jake's final independent review. Claude checked them; the extra Codex CLI reviewer was blocked by its checkout trust check.
 
 ## Verify
-- [ ] As an admin MCP user, call `elements_get` on an entry with the Engagement fields requested. Check that `totals` match the CP counts.
-- [ ] Use `configuration_update` with `type: fields` to change a field setting, then confirm it on the CP field settings page.
-- [ ] As an editor with save rights, call `engagement_update_overrides`. Confirm the change in the entry editor.
-- [ ] As a user without save rights, call the same tool. Expect "Entry not found or not editable." and no change.
+In a disposable site loading this branch:
+- [ ] Request all three fields through `elements_get`; check totals against the entry editor.
+- [ ] Change a field setting through `configuration_update`, then confirm it in CP settings.
+- [ ] Save Likes `likeEmojiIcon` / `dislikeEmojiIcon` through the override tool; confirm both icons. `emojiIcon` alone should be rejected.
+- [ ] Try the override tool with a read-only token or a user without entry save rights; confirm denial and no saved change.
 
 ## Preview
-- Field settings: https://devbox.tail9f2cf6.ts.net:8443/admin/settings/fields
-- Engagement CP: https://devbox.tail9f2cf6.ts.net:8443/admin/engagement
-- Note: the preview loads the server checkout on `main`, not this branch. MCP behavior was checked in the disposable Docker testbench, not on the preview.
+- Existing devbox CP: https://devbox.tail9f2cf6.ts.net:8443/admin/engagement
+- Existing field settings: https://devbox.tail9f2cf6.ts.net:8443/admin/settings/fields
+- These previews run `main`, not the branch. All current verification used this branch's disposable Docker testbench; its browser server stops after testing. Nothing was deployed.
+- Evidence: runner report `22c7d9f8bb6a4d16a25239b428b3f936`, with 24 desktop/phone screenshots and `http-mcp.json`. Exact paths and commands are in `docs/passes.md`.
 
 ## Tests
-- `tests/docker/run integration` — PASS, 19 tests and 77 assertions, 6 of them new MCP database tests (Craft 5.12.3, MySQL 8).
-- `composer test:unit` (Docker, PHP 8.2) — PASS, 59 tests and 202 assertions.
-- `vendor/bin/phpstan analyse --memory-limit=1G` — PASS (4 errors in the new code fixed this pass).
-- `vendor/bin/ecs check` on the MCP files — PASS.
-- Live `craft mcp/serve` as admin, editor, viewer and member — tool discovery, totals, settings save and rejection, override save and rejection, and role denials all as expected. See `docs/passes.md`.
-- `composer audit` (testbench, Craft 5.12.3) — no advisories. `npm audit` — 0 vulnerabilities.
+Docker commands below used `COMPOSE_PROJECT_NAME=engagement-mcp-support ENGAGEMENT_BROWSER_PORT=8099`.
+- `tests/docker/run root composer test:unit` — 60 tests, 208 assertions pass.
+- `tests/docker/run integration` — 19 tests, 77 assertions pass, including real saves and permission denials; rerun after the correction.
+- `ENGAGEMENT_TEST_RUNTIME=docker PLAYWRIGHT_BROWSERS_PATH=/tmp/engagement-browsers npm run test:browser` — 25 pass, including voting, persistence, sign-in, moderation, CSRF/XSS and phone widgets.
+- Temporary `npx playwright test tests/browser/review-verification.spec.ts` — HTTP scope probe passes; script/helper archived in the report and removed from the checkout. Screenshot phase loaded 12 paths at both 1440px and 390px without page/network errors.
+- `tests/docker/run root vendor/bin/phpstan analyse --memory-limit=1G --no-progress` — clean.
+- `tests/docker/run root vendor/bin/ecs check src/mcp tests/integration/McpIntegrationTest.php tests/unit/McpTest.php --no-progress-bar` — clean; changed files rechecked after correction.
+- Root and testbench `composer audit --locked --format=json`, plus `npm audit --package-lock-only --json` — no advisories.
+- `git diff --check` — pass.

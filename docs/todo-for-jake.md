@@ -1,5 +1,7 @@
 # Follow-up for MCP support
 
-- Optional: try `engagement_update_overrides` over Craft's OAuth HTTP MCP endpoint with a write-scoped and a read-only token. Only stdio was tested live; scope enforcement was checked in Craft's source.
-- `main` gitignores `/docs/`. This branch's `docs/passes.md`, `docs/todo-for-jake.md` and `docs/reviews/mcp-support.md` are agent notes; drop them on merge if you don't want them in the repository. User docs are in the README.
-- No credentials were found, used or rotated.
+- Include turn-three commit `230b2ed` (Likes alias correction, regression test and README clarification) in final independent review. Claude checked the correction; the extra Codex CLI review could not start because its checkout trust check rejected the worktree.
+- Remaining verification: OAuth browser consent/PKCE; real database draft/multisite/conditional/read-only MCP restrictions; full Craft 5.12.0 install. HTTP bearer authentication and scope filtering now pass with disposable personal access tokens.
+- Existing devbox preview loads `main`; branch MCP behavior was tested only in the disposable Docker site. Nothing was merged or deployed.
+- `main` ignores `/docs/`; these force-tracked files are review notes. User-facing MCP documentation is in README.
+- No real credentials were found or rotated. Generated test credentials/tokens were confined to the disposable site and omitted from the report transcripts.
