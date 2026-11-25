@@ -22,3 +22,7 @@ If you want higher dwell time, clearer audience signals, and easy social proof w
 ## Documentation
 
 Full technical documentation is available at https://www.jtdevelop.com/development/plugins/engagement
+
+## MCP support
+
+On Craft 5.12+, signed-in agents can read structured engagement totals, manage field settings through Craft’s native configuration tools, and save permitted entry overrides directly. See [MCP tools, permissions, and examples](docs/mcp.md).
