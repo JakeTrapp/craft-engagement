@@ -121,6 +121,22 @@ final class McpTest extends TestCase
         FieldData::patch($field, $entry, ['enabled' => true]);
     }
 
+    public function testLikesOffersCanonicalEmojiOverridesAndRejectsTheReadAlias(): void
+    {
+        $field = new LikesField(['handle' => 'likes', 'allowEditorOverrides' => true]);
+        [$entry] = $this->entry($field, new Like());
+        self::assertNotContains('emojiIcon', FieldData::editableKeys($field));
+        self::assertContains('likeEmojiIcon', FieldData::editableKeys($field));
+        self::assertContains('dislikeEmojiIcon', FieldData::editableKeys($field));
+        $value = $field->normalizeValue(FieldData::patch($field, $entry, [
+            'icon' => 'emoji', 'likeEmojiIcon' => '🔥', 'dislikeEmojiIcon' => '❄️',
+        ]));
+        self::assertSame('🔥', $value->likeEmojiIcon);
+        self::assertSame('❄️', $value->dislikeEmojiIcon);
+        $this->expectException(ToolCallException::class);
+        FieldData::patch($field, $entry, ['emojiIcon' => '🔥']);
+    }
+
     public static function invalidPatches(): array
     {
         return [

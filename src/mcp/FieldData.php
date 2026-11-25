@@ -50,6 +50,11 @@ final class FieldData
         $keys = ['enabled' => 'allowOverrideWidgetEnabled'];
         $configuration = Json::decode($field->serializeValue($field->normalizeValue(null, null), null));
         foreach (array_keys($configuration) as $key) {
+            // Likes serializes this legacy alias for reads, but its explicit
+            // like/dislike values take precedence when normalizing a saved patch.
+            if ($field instanceof LikesField && $key === 'emojiIcon') {
+                continue;
+            }
             $keys[$key] ??= match (true) {
                 in_array($key, ['icon', 'emojiIcon', 'likeEmojiIcon', 'dislikeEmojiIcon', 'customSvg', 'likeCustomSvg', 'dislikeCustomSvg'], true) => 'allowOverrideIconAppearance',
                 str_ends_with($key, 'Color') => 'allowOverrideIconColors',

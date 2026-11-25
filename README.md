@@ -45,7 +45,7 @@ Use Craft's `elements_get` or `elements_list` (called `elements.get` and `elemen
 
 - `totals` are the stored counts for that element and site. Rating `count` is the number of votes.
 - `configuration` holds the settings actually in effect for the entry: the field defaults, plus any overrides the field allows.
-- `editableOverrides` lists the override keys an editor may change on this entry.
+- `editableOverrides` lists the override keys allowed by the field's settings. Saving also requires the entry and field permissions described below.
 
 Only fields the user can already see, and that were requested, are changed. Public MCP output stays as Craft serializes it. No voter data is returned: no guest session hashes, voter IDs, individual votes or the current user's vote or favorite.
 
@@ -74,7 +74,9 @@ The rules match the control panel. Reading field settings requires an admin. Cha
 
 | Field | Override keys (when the field allows them) |
 | --- | --- |
-| All | `enabled`, `icon`, `emojiIcon`, `headingText` |
-| Ratings | `scale`, `customSvg`, `allowGuestRatings`, `allowUserRatingChange`, `clickToRateText`, `yourRatingText` |
+| All | `enabled`, `icon`, `headingText` |
+| Ratings | `emojiIcon`, `scale`, `customSvg`, `allowGuestRatings`, `allowUserRatingChange`, `clickToRateText`, `yourRatingText` |
 | Likes | `likeEmojiIcon`, `dislikeEmojiIcon`, `likeCustomSvg`, `dislikeCustomSvg`, `beforeLikeColor`, `afterLikeColor`, `beforeDislikeColor`, `afterDislikeColor`, `allowGuestInteractions`, `allowUserVoteChange`, `likeText`, `dislikeText` |
-| Favorites | `customSvg`, `beforeFavoriteColor`, `afterFavoriteColor`, `allowGuestInteractions`, `favoriteText`, `unfavoriteText` |
+| Favorites | `emojiIcon`, `customSvg`, `beforeFavoriteColor`, `afterFavoriteColor`, `allowGuestInteractions`, `favoriteText`, `unfavoriteText` |
+
+Likes includes the legacy `emojiIcon` alias in its read configuration. Set `likeEmojiIcon` and `dislikeEmojiIcon` to change its icons.
