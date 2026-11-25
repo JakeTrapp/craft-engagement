@@ -271,7 +271,9 @@ final class McpTest extends TestCase
         $custom->method('getField')->willReturn($field);
         $layout->method('getEditableCustomFieldElements')->willReturn($visible ? [$custom] : []);
         $entry->method('getFieldLayout')->willReturn($layout);
-        $entry->method('getFieldValue')->willReturnCallback(static function() use (&$value) { return $value; });
+        $entry->method('getFieldValue')->willReturnCallback(static function() use (&$value) {
+            return $value;
+        });
         $entry->method('setFieldValue')->willReturnCallback(static function($handle, $input) use (&$value, $field) {
             $value = $field->normalizeValue($input);
         });

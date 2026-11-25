@@ -44,11 +44,11 @@ final class FieldData
     /** Keys follow the same switches as normalizeValue() and the CP editor. */
     public static function editableKeys(FieldInterface $field): array
     {
-        if (!$field->allowEditorOverrides) {
+        if (!($field instanceof RatingField || $field instanceof LikesField || $field instanceof FavoritesField) || !$field->allowEditorOverrides) {
             return [];
         }
         $keys = ['enabled' => 'allowOverrideWidgetEnabled'];
-        $configuration = Json::decode($field->serializeValue($field->normalizeValue(null)));
+        $configuration = Json::decode($field->serializeValue($field->normalizeValue(null, null), null));
         foreach (array_keys($configuration) as $key) {
             $keys[$key] ??= match (true) {
                 in_array($key, ['icon', 'emojiIcon', 'likeEmojiIcon', 'dislikeEmojiIcon', 'customSvg', 'likeCustomSvg', 'dislikeCustomSvg'], true) => 'allowOverrideIconAppearance',
@@ -73,7 +73,7 @@ final class FieldData
             }
             $property = $key === 'enabled' ? 'defaultEnabled' : $key;
             $type = (new \ReflectionProperty($candidate, $property))->getType();
-            $valid = match ($type?->getName()) {
+            $valid = match ($type instanceof \ReflectionNamedType ? $type->getName() : null) {
                 'bool' => is_bool($value),
                 'int' => is_int($value),
                 'string' => is_string($value) || ($value === null && $type->allowsNull()),

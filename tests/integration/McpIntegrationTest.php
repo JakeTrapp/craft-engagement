@@ -1,0 +1,204 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\integration;
+
+use Codeception\Test\Unit;
+use Craft;
+use craft\elements\User;
+use craft\helpers\StringHelper;
+use craft\mcp\capabilities\Fields as NativeFields;
+use craft\mcp\elements\ElementAdapterRegistry;
+use craft\mcp\McpActor;
+use craft\mcp\SensitiveValues;
+use craft\mcp\serializers\ElementSerializer;
+use jtdev\craftengagement\fields\FavoritesField;
+use jtdev\craftengagement\fields\LikesField;
+use jtdev\craftengagement\fields\RatingField;
+use jtdev\craftengagement\mcp\Overrides;
+use jtdev\craftengagement\models\FavoritesAggregate;
+use jtdev\craftengagement\models\LikesAggregate;
+use jtdev\craftengagement\models\RatingAggregate;
+use jtdev\craftengagement\models\RatingVote;
+use jtdev\craftengagement\Plugin;
+use Mcp\Exception\ToolCallException;
+use Mcp\Schema\Request\CallToolRequest;
+use Mcp\Server\RequestContext;
+use Mcp\Server\Session\SessionInterface;
+use Tests\Support\TestProject;
+
+/**
+ * Exercises the MCP integration against a real Craft install and database:
+ * aggregate reads, persisted entry overrides with real user permissions, and
+ * native field-settings updates through Craft's own MCP field operations.
+ */
+final class McpIntegrationTest extends Unit
+{
+    protected function _after(): void
+    {
+        Craft::$app->getUser()->setIdentity(null);
+    }
+
+    public function testElementsSerializerReturnsDatabaseTotalsWithoutVoterData(): void
+    {
+        $project = TestProject::create([
+            new RatingField(['name' => 'Rating', 'handle' => 'rating', 'scale' => 5]),
+            new LikesField(['name' => 'Likes', 'handle' => 'likes']),
+            new FavoritesField(['name' => 'Favorites', 'handle' => 'favorites']),
+        ]);
+        $entry = $project['entry'];
+        $siteId = $project['siteId'];
+        $plugin = Plugin::getInstance();
+        $rating = $plugin->ratingAggregates->add(new RatingAggregate([
+            'elementId' => (int)$entry->id, 'fieldId' => (int)$project['fields']['rating']->id, 'siteId' => $siteId,
+            'ratingSum' => 9, 'voteCount' => 2, 'scale' => 5,
+        ]));
+        $plugin->ratingVotes->add(new RatingVote(['aggregateId' => $rating->id, 'sessionId' => str_repeat('a', 64), 'rating' => 5]));
+        $plugin->likesAggregates->add(new LikesAggregate([
+            'elementId' => (int)$entry->id, 'fieldId' => (int)$project['fields']['likes']->id, 'siteId' => $siteId,
+            'likeCount' => 3, 'dislikeCount' => 1,
+        ]));
+        $plugin->favoritesAggregates->add(new FavoritesAggregate([
+            'elementId' => (int)$entry->id, 'fieldId' => (int)$project['fields']['favorites']->id, 'siteId' => $siteId,
+            'favoriteCount' => 7,
+        ]));
+        Craft::$app->getUser()->setIdentity($this->admin());
+
+        $handles = array_map(static fn($field) => $field->handle, $project['fields']);
+        $data = (new ElementSerializer(new McpActor()))->serialize(TestProject::reload($entry), data: [], fields: array_values($handles));
+
+        self::assertEqualsWithDelta(4.5, $data[$handles['rating']]['totals']['average'], 0.001);
+        self::assertSame(2, $data[$handles['rating']]['totals']['count']);
+        self::assertSame(['likeCount' => 3, 'dislikeCount' => 1], $data[$handles['likes']]['totals']);
+        self::assertSame(['favoriteCount' => 7], $data[$handles['favorites']]['totals']);
+        self::assertSame(5, $data[$handles['rating']]['configuration']['scale']);
+        $json = json_encode($data);
+        self::assertStringNotContainsString(str_repeat('a', 64), $json, 'Guest session hashes must not be serialized.');
+        foreach ($handles as $fieldHandle) {
+            self::assertSame(['totals', 'configuration', 'editableOverrides'], array_keys($data[$fieldHandle]));
+        }
+        foreach (['"sessionId"', '"userId"', '"userRating"', '"userVote"', '"isFavorited"', '"elementId"', '"fieldId"'] as $private) {
+            self::assertStringNotContainsString($private, $json);
+        }
+    }
+
+    public function testEditorWithEntryRightsSavesOverridesToTheDatabase(): void
+    {
+        $project = TestProject::create(
+            [new RatingField(['name' => 'Rating', 'handle' => 'rating', 'scale' => 5, 'allowEditorOverrides' => true])],
+            ['rating' => ['headingText' => 'Keep me']],
+        );
+        $handle = $project['fields']['rating']->handle;
+        Craft::$app->getUser()->setIdentity($this->editor($project, save: true));
+
+        $result = $this->tool()->update((int)$project['entry']->id, $handle, ['scale' => 10, 'enabled' => false], $project['siteId']);
+
+        self::assertSame(10, $result['configuration']['scale']);
+        $stored = TestProject::reload($project['entry'])->getFieldValue($handle);
+        self::assertSame(10, $stored->scale);
+        self::assertFalse($stored->enabled);
+        self::assertSame('Keep me', $stored->headingText, 'Partial updates keep other overrides.');
+    }
+
+    public function testEditorWithoutSaveRightsIsDeniedAndNothingChanges(): void
+    {
+        $project = TestProject::create(
+            [new LikesField(['name' => 'Likes', 'handle' => 'likes', 'allowEditorOverrides' => true])],
+            ['likes' => ['headingText' => 'Original']],
+        );
+        $handle = $project['fields']['likes']->handle;
+        Craft::$app->getUser()->setIdentity($this->editor($project, save: false));
+
+        try {
+            $this->tool()->update((int)$project['entry']->id, $handle, ['headingText' => 'Changed'], $project['siteId']);
+            self::fail('A viewer without save rights must not change overrides.');
+        } catch (ToolCallException $e) {
+            self::assertStringContainsString('not editable', $e->getMessage());
+        }
+        self::assertSame('Original', TestProject::reload($project['entry'])->getFieldValue($handle)->headingText);
+    }
+
+    public function testAnonymousCallerIsDenied(): void
+    {
+        $project = TestProject::create([new FavoritesField(['name' => 'Favorites', 'handle' => 'favorites', 'allowEditorOverrides' => true])]);
+        $this->expectException(ToolCallException::class);
+        $this->tool()->update((int)$project['entry']->id, $project['fields']['favorites']->handle, ['enabled' => false], $project['siteId']);
+    }
+
+    public function testInvalidOverrideIsRejectedWithoutSaving(): void
+    {
+        $project = TestProject::create([new RatingField(['name' => 'Rating', 'handle' => 'rating', 'scale' => 5, 'allowEditorOverrides' => true])]);
+        $handle = $project['fields']['rating']->handle;
+        Craft::$app->getUser()->setIdentity($this->editor($project, save: true));
+
+        try {
+            $this->tool()->update((int)$project['entry']->id, $handle, ['scale' => 1000], $project['siteId']);
+            self::fail('Scale above maxScale must be rejected.');
+        } catch (ToolCallException) {
+        }
+        self::assertSame(5, TestProject::reload($project['entry'])->getFieldValue($handle)->scale);
+    }
+
+    public function testNativeFieldToolPersistsAndValidatesEngagementSettings(): void
+    {
+        $project = TestProject::create([new LikesField(['name' => 'Likes', 'handle' => 'likes'])]);
+        $field = $project['fields']['likes'];
+        $native = new NativeFields(Craft::$app->getFields(), new SensitiveValues(Craft::$app->getSecurity()));
+
+        $settings = ['allowGuestInteractions' => true, 'icon' => 'emoji', 'likeEmojiIcon' => '🎉', 'allowEditorOverrides' => true];
+        $native->update($this->context($settings), id: (int)$field->id, settings: $settings);
+        Craft::$app->getFields()->refreshFields();
+        $saved = Craft::$app->getFields()->getFieldById((int)$field->id);
+        self::assertTrue($saved->allowGuestInteractions);
+        self::assertSame('emoji', $saved->icon);
+        self::assertSame('🎉', $saved->likeEmojiIcon);
+        self::assertTrue($saved->allowEditorOverrides);
+
+        try {
+            $native->update($this->context(['icon' => 'bogus']), id: (int)$field->id, settings: ['icon' => 'bogus']);
+            self::fail('The CP icon validator must reject unknown icons.');
+        } catch (ToolCallException) {
+        }
+        Craft::$app->getFields()->refreshFields();
+        self::assertSame('emoji', Craft::$app->getFields()->getFieldById((int)$field->id)->icon);
+    }
+
+    private function tool(): Overrides
+    {
+        return new Overrides(new McpActor(), Craft::$container->get(ElementAdapterRegistry::class));
+    }
+
+    private function context(array $settings): RequestContext
+    {
+        return new RequestContext($this->createMock(SessionInterface::class), new CallToolRequest('fields_update', ['settings' => $settings]));
+    }
+
+    private function admin(): User
+    {
+        $user = $this->user();
+        $user->admin = true;
+        self::assertTrue(Craft::$app->getElements()->saveElement($user, false));
+        return $user;
+    }
+
+    private function editor(array $project, bool $save): User
+    {
+        $user = $this->user();
+        $uid = $project['entry']->getSection()->uid;
+        $permissions = ['accessCp', "viewEntries:$uid", "viewPeerEntries:$uid"];
+        if ($save) {
+            array_push($permissions, "saveEntries:$uid", "savePeerEntries:$uid");
+        }
+        self::assertTrue(Craft::$app->getUserPermissions()->saveUserPermissions((int)$user->id, $permissions));
+        return User::find()->id($user->id)->status(null)->one();
+    }
+
+    private function user(): User
+    {
+        $suffix = strtolower(StringHelper::randomString(8));
+        $user = new User(['username' => "mcp$suffix", 'email' => "mcp$suffix@example.test", 'active' => true]);
+        self::assertTrue(Craft::$app->getElements()->saveElement($user, false));
+        return $user;
+    }
+}
