@@ -43,3 +43,58 @@ The MCP changes add no HTTP controller, SQL, token store, session identifier out
 The dependency audit is not a clean security result. Twig advisories include sandbox policy bypasses and missing escaping; an attacker who can supply templates to an affected sandbox could cross that boundary. WebAuthn advisories include crafted attestation/CBOR inputs causing denial of service or bypassing trust checks, and account enumeration. Composer did not provide severity values; applicability/exploitability on the running site was not tested. A compatible Craft/dependency upgrade is required before calling this dependency set secure. See `todo-for-jake.md`.
 
 This was an implementation pass, not a completed whole-project penetration test or UI verification pass. UI changes and moderation through MCP are explicitly outside the brief. No browser screenshots or live-site behavior are claimed for this branch; the running preview loads a different checkout. Remaining checks are database persistence, real lower-role/layout/site restrictions, OAuth scopes, live MCP discovery/calls, and independent review after the security branch is incorporated.
+
+## 2026-11-24 — independent review and verification (turn 2)
+
+Rebased only the two MCP commits onto `main` (`b7ec5d0`, Release 1.1.0) with `git rebase --onto main c671718`, which dropped the old `agent/mac-import` commit. No conflicts. Nothing merged, pushed or deployed.
+
+### Fixes in this pass
+
+- **PHPStan errors in `src/mcp/FieldData.php` (4).** These appeared once `main`'s `phpstan/phpstan` dev dependency was installed. Fixed the field type narrowing, the explicit `null` element arguments and the `ReflectionNamedType` check. Behavior is unchanged.
+- **Database-backed tests.** Added `tests/integration/McpIntegrationTest.php`, which uses real Craft, MySQL and users:
+  - structured totals for all three field types, with no session hash or voter keys in the output
+  - a permitted editor's partial override save, checked after reloading from the database
+  - denial for a viewer without save rights (database unchanged) and for an anonymous caller
+  - an invalid override rejected without saving
+  - native `Fields::update` saving Engagement settings, and rejecting an invalid icon
+- **User docs moved to the README.** `main` gitignores `/docs/`, so the guide from `docs/mcp.md` is now in the README's "MCP support" section, and `docs/mcp.md` was removed.
+
+### Live MCP check (real `craft mcp/serve` over stdio, Craft 5.12.3, disposable `db_test`)
+
+Seeded with the repository's browser seed, plus `editor` (CP, view and save Samples) and `viewer` (CP, view only) users and aggregate rows. JSON-RPC transcripts are saved with the runner report (`live-mcp/*.json`).
+
+| Check | Result |
+| --- | --- |
+| `tools/list` as admin | `engagement_update_overrides` is listed (page 2), with an object `overrides` input and `readOnlyHint: false` |
+| `elements_get` as admin or editor | Rating `{average: 4.5, count: 2}`, Likes `{3, 1}`, Favorites `{7}`, plus configuration and editable overrides. The seeded 64-character session hash appears nowhere in the output |
+| `configuration_update` as admin | `allowEditorOverrides`, `icon: heart` and `allowGuestRatings` saved. A fresh process reads them back |
+| `configuration_update` with `icon: "bogus"` | Rejected with `Icon is invalid.` A fresh process still reads `heart` |
+| `configuration_update` with `CRAFT_ALLOW_ADMIN_CHANGES=false` | Tool not offered (`Tool not found`) |
+| `configuration_get` as editor (not admin) | Tool not offered |
+| `engagement_update_overrides` as editor | `scale: 3` and `headingText` saved. A later `elements_get` shows them |
+| Same, with `enabled: "no"` | `Invalid type for 'enabled'.` |
+| Same, on a Likes field with overrides off | `Override 'enabled' is unavailable for this field.` |
+| Same, as viewer (no save right) | `Entry not found or not editable.` |
+| member (no CP access) | Override tool not offered; `elements_get` returns `Entry not found.` |
+
+### Commands and results
+
+- `tests/docker/run integration` (with `COMPOSE_PROJECT_NAME=engagement-mcp-support ENGAGEMENT_BROWSER_PORT=8099`) — **PASS**: 19 tests, 77 assertions (13 existing and 6 new MCP tests), Craft 5.12.3, MySQL 8.
+- `composer test:unit` in the Docker PHP 8.2 container — **PASS**: 59 tests, 202 assertions.
+- `vendor/bin/phpstan analyse --memory-limit=1G` — **PASS** after the fix (4 errors before).
+- `vendor/bin/ecs check src/mcp tests/integration/McpIntegrationTest.php tests/unit/McpTest.php` — **PASS** (one formatting fix applied).
+- `composer audit --locked` on the testbench resolution (Craft 5.12.3) — **PASS**: no advisories. Root `composer update` audit: no advisories. The 15 advisories from the earlier pass came from the old tracked `composer.lock` (Craft 5.12.1), which `main` no longer tracks.
+- `npm audit --package-lock-only` — **PASS**: 0 vulnerabilities.
+
+### Not checked
+
+- OAuth HTTP transport and token scopes. Source check only: `CapabilityDiscovery::requiredScope()` requires the write scope for tools that aren't read-only and the admin scope for `RequiresAdmin` and `RequiresAdminChanges`. Stdio has no token scopes.
+- Drafts, multisite, and conditional or read-only field layouts against a live database (covered by mocked unit tests only).
+- A full Craft 5.12.0 install.
+- The Playwright browser suite. No UI changed, and UI is out of scope.
+
+### Security notes
+
+- Every MCP path was checked: the serializer hook, the override tool, and the native field tools. Lower roles and logged-out users are denied live. Hidden or unrequested fields are never added, public output is unchanged, and no voter identity data is returned.
+- Craft core quirk, not a plugin defect: after a rejected `configuration_update`, the same long-running MCP session can show the rejected value until the process restarts. Craft's native `Fields::update()` changes the cached field before validating. Nothing is saved.
+- Existing plugin behavior, not new here: saving an entry stores its full effective configuration. If an admin later turns on `allowEditorOverrides`, those stored values take effect. MCP saves behave the same as control-panel saves.
