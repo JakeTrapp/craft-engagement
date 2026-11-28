@@ -6,7 +6,10 @@ namespace Tests\integration;
 
 use Codeception\Test\Unit;
 use Craft;
+use craft\base\Element;
+use craft\elements\Entry;
 use craft\elements\User;
+use craft\fields\PlainText;
 use craft\helpers\StringHelper;
 use craft\mcp\capabilities\Fields as NativeFields;
 use craft\mcp\elements\ElementAdapterRegistry;
@@ -99,6 +102,60 @@ final class McpIntegrationTest extends Unit
         self::assertSame(10, $stored->scale);
         self::assertFalse($stored->enabled);
         self::assertSame('Keep me', $stored->headingText, 'Partial updates keep other overrides.');
+    }
+
+    public function testIncompleteDraftOverrideSavesWithoutPublishing(): void
+    {
+        $project = TestProject::create([
+            new RatingField(['name' => 'Rating', 'handle' => 'rating', 'allowEditorOverrides' => true]),
+            new PlainText(['name' => 'Required', 'handle' => 'requiredText']),
+        ], ['requiredText' => 'Canonical text']);
+        $entry = $project['entry'];
+        $handle = $project['fields']['rating']->handle;
+        $requiredHandle = $project['fields']['requiredText']->handle;
+        $type = $entry->getType();
+        foreach ($type->getFieldLayout()->getCustomFieldElements() as $layoutField) {
+            if ($layoutField->getField()->handle === $requiredHandle) {
+                $layoutField->required = true;
+            }
+        }
+        self::assertTrue(Craft::$app->getEntries()->saveEntryType($type));
+        $admin = $this->admin();
+        Craft::$app->getUser()->setIdentity($admin);
+        $draft = Craft::$app->getDrafts()->createDraft(TestProject::reload($entry), (int)$admin->id, 'Incomplete draft');
+        $draft->setFieldValue($requiredHandle, '');
+        $draft->setScenario(Element::SCENARIO_LIVE);
+        self::assertFalse($draft->validate(), 'The incomplete draft must fail live validation.');
+        $draft->setScenario(Element::SCENARIO_ESSENTIALS);
+        self::assertTrue(Craft::$app->getElements()->saveElement($draft));
+
+        $result = $this->tool()->update((int)$draft->id, $handle, ['headingText' => 'Draft heading'], $project['siteId']);
+
+        self::assertSame('Draft heading', $result['configuration']['headingText']);
+        $saved = Entry::find()->id($draft->id)->drafts()->status(null)->one();
+        self::assertNotNull($saved);
+        self::assertTrue($saved->getIsDraft());
+        self::assertSame('Draft heading', $saved->getFieldValue($handle)->headingText);
+        self::assertEmpty($saved->getFieldValue($requiredHandle));
+        self::assertNotSame('Draft heading', TestProject::reload($entry)->getFieldValue($handle)->headingText);
+        self::assertSame('Canonical text', TestProject::reload($entry)->getFieldValue($requiredHandle));
+    }
+
+    public function testRatingSvgOverrideCanResetToFieldDefault(): void
+    {
+        $default = '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h10v10z"/></svg>';
+        $override = '<svg xmlns="http://www.w3.org/2000/svg"><circle r="5"/></svg>';
+        $project = TestProject::create([
+            new RatingField(['name' => 'Rating', 'handle' => 'rating', 'allowEditorOverrides' => true, 'icon' => 'customSvg', 'customSvg' => $default]),
+        ], ['rating' => ['customSvg' => $override]]);
+        $handle = $project['fields']['rating']->handle;
+        Craft::$app->getUser()->setIdentity($this->editor($project, save: true));
+        self::assertSame($override, TestProject::reload($project['entry'])->getFieldValue($handle)->customSvg);
+
+        $result = $this->tool()->update((int)$project['entry']->id, $handle, ['customSvg' => null], $project['siteId']);
+
+        self::assertSame($default, $result['configuration']['customSvg']);
+        self::assertSame($default, TestProject::reload($project['entry'])->getFieldValue($handle)->customSvg);
     }
 
     public function testEditorWithoutSaveRightsIsDeniedAndNothingChanges(): void

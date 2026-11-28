@@ -90,7 +90,11 @@ final class FieldData
         }
         foreach (array_replace($configuration, $patch) as $key => $value) {
             $property = $key === 'enabled' ? 'defaultEnabled' : $key;
-            $candidate->$property = $value;
+            // Rating resolves a null SVG override to the field default. Validate
+            // that effective value, while keeping the null reset in the patch.
+            $candidate->$property = $field instanceof RatingField && $key === 'customSvg' && $value === null
+                ? $field->customSvg
+                : $value;
             $attributes[] = $property;
         }
         // Use the field's CP validators (including allowed icons and scale limits).

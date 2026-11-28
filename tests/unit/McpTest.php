@@ -137,6 +137,22 @@ final class McpTest extends TestCase
         FieldData::patch($field, $entry, ['emojiIcon' => '🔥']);
     }
 
+    public function testRatingSvgResetValidatesDefaultAndPreservesNullPatch(): void
+    {
+        $field = new RatingField([
+            'handle' => 'rating', 'allowEditorOverrides' => true, 'icon' => 'customSvg',
+            'customSvg' => '<svg><path d="M0 0h10v10z"/></svg>',
+        ]);
+        [$entry] = $this->entry($field, new Rating(['icon' => 'customSvg', 'customSvg' => '<svg><circle r="5"/></svg>']));
+        $patch = FieldData::patch($field, $entry, ['customSvg' => null]);
+        self::assertNull($patch['customSvg']);
+        self::assertSame($field->customSvg, $field->normalizeValue($patch)->customSvg);
+
+        $field->customSvg = null;
+        $this->expectException(ToolCallException::class);
+        FieldData::patch($field, $entry, ['customSvg' => null]);
+    }
+
     public static function invalidPatches(): array
     {
         return [
@@ -186,6 +202,7 @@ final class McpTest extends TestCase
         $registry->method('find')->with('entries')->willReturn($adapter);
         $this->elements->method('canSave')->with($entry, $actor)->willReturn($save);
         $this->elements->expects($allowed ? self::once() : self::never())->method('saveElement')->with($entry)->willReturn(true);
+        $entry->expects($allowed ? self::once() : self::never())->method('setScenario')->with(\craft\base\Element::SCENARIO_LIVE);
         if (!$allowed) {
             $this->expectException(ToolCallException::class);
         }

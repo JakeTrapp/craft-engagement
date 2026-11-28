@@ -64,7 +64,8 @@ final class Overrides
         if (!Authorization::allows($actor, 'save', $entry)) {
             throw new ToolCallException('Entry is not editable.');
         }
-        $entry->setScenario(Element::SCENARIO_LIVE);
+        // Existing drafts may be incomplete, just as in Craft's native MCP save path.
+        $entry->setScenario($entry->getIsDraft() ? Element::SCENARIO_ESSENTIALS : Element::SCENARIO_LIVE);
         if (!Craft::$app->getElements()->saveElement($entry)) {
             throw new ToolCallException(implode("\n", $entry->getErrorSummary(true)) ?: 'Entry could not be saved.');
         }

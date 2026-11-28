@@ -150,3 +150,16 @@ Reviewed the MCP boundaries and the existing public controllers, moderation auth
 A targeted secret-signature history scan (`git log --all --name-only -G` for private-key/AWS/GitHub/OpenAI token forms), tracked configuration review, and source logging review found no matching credential material in this repository. Only generated disposable credentials/tokens were used; none were committed or included in `http-mcp.json`. No production credentials were rotated or revoked. Dependency audits are clean for the installed 5.12.3 resolutions, not a promise about every supported Craft version.
 
 Remaining verification gaps are listed above; `verified` remains false. The small Likes correction and its regression test are the only production-code/test changes this turn and should be included in Jake's final independent review.
+
+
+## 2026-11-28 — fix two confirmed override failures (turn 5)
+
+Resumed interrupted work on `agent/mcp-support` at c543328; inspected git log, prior passes, README and the complete feature changes against main. Supplied Hub instructions apply; no repository-local AGENTS.md exists. Main 1.1.0 is already an ancestor, so no rebase was necessary. No merge, push or deployment.
+
+Added database regression tests before editing production code. `COMPOSE_PROJECT_NAME=engagement-mcp-support ENGAGEMENT_BROWSER_PORT=8099 tests/docker/run integration` reproduced both reported failures: incomplete draft heading update threw `Required cannot be blank`; Rating null SVG reset threw `Custom Svg cannot be blank` (21 tests / 77 assertions / 2 errors). All other integration cases passed.
+
+Fixes: existing drafts use SCENARIO_ESSENTIALS, matching native Craft MCP; ordinary entries retain SCENARIO_LIVE. Rating null customSvg is validated against the field default while the returned patch retains null. The latter is scoped to Rating customSvg because other field normalizers have different null behavior. No general normalization is applied before validation, since it could silently clamp invalid scales or discard invalid icons.
+
+After fixes, the same integration command passed 21 tests / 94 assertions, including persisted draft isolation and SVG fallback. With the same environment prefix: `tests/docker/run root composer test:unit` passed 61 tests / 218 assertions; `tests/docker/run root vendor/bin/phpstan analyse --memory-limit=1G --no-progress` passed; `tests/docker/run root vendor/bin/ecs check src/mcp tests/integration/McpIntegrationTest.php tests/unit/McpTest.php --no-progress-bar` passed. `git diff --check` passed. Unit coverage also requires ordinary entries to retain live validation and rejects SVG resets without a valid default.
+
+The existing shared preview loads main and was not used to claim branch behavior. Database regression commands provide the reproducible current-branch example. Containers remain available; cleanup with the same environment prefix and `tests/docker/run stop`. No new browser or HTTP OAuth check was needed for these two scoped save/validation fixes. Full 5.12.0 install, consent/PKCE, multisite/conditional/read-only layouts and lower-role draft database coverage remain outside this fix pass. Both findings are proposed fixed pending an independent reviewer from a different provider family; verified remains false.
