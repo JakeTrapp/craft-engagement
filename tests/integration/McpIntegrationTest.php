@@ -16,6 +16,8 @@ use craft\mcp\elements\ElementAdapterRegistry;
 use craft\mcp\McpActor;
 use craft\mcp\SensitiveValues;
 use craft\mcp\serializers\ElementSerializer;
+use craft\models\Section_SiteSettings;
+use craft\models\Site;
 use jtdev\craftengagement\fields\FavoritesField;
 use jtdev\craftengagement\fields\LikesField;
 use jtdev\craftengagement\fields\RatingField;
@@ -38,9 +40,32 @@ use Tests\Support\TestProject;
  */
 final class McpIntegrationTest extends Unit
 {
+    protected function _before(): void
+    {
+        Craft::$app->getIsMultiSite(true);
+        Craft::$app->getIsMultiSite(true, true);
+    }
+
     protected function _after(): void
     {
         Craft::$app->getUser()->setIdentity(null);
+    }
+
+    public function testNativeToolNamesAndPluginRegistration(): void
+    {
+        $registered = Craft::$app->get('mcp')->getCapabilityRegistry()->types();
+        self::assertContains(Overrides::class, $registered);
+        // Native tools are scanned separately from plugin registrations by Craft.
+        $tools = (new \craft\mcp\CapabilityRegistry([
+            \craft\mcp\capabilities\Elements::class,
+            \craft\mcp\capabilities\Configuration::class,
+            ...$registered,
+        ]))->definitions()->getTools();
+        $names = array_map(static fn($definition) => $definition->tool->name, array_values($tools));
+        $separator = version_compare(Craft::$app->getVersion(), '5.12.1', '<') ? '.' : '_';
+        self::assertContains('elements' . $separator . 'get', $names);
+        self::assertContains('configuration' . $separator . 'update', $names);
+        self::assertContains('engagement_update_overrides', $names);
     }
 
     public function testElementsSerializerReturnsDatabaseTotalsWithoutVoterData(): void
@@ -102,6 +127,63 @@ final class McpIntegrationTest extends Unit
         self::assertSame(10, $stored->scale);
         self::assertFalse($stored->enabled);
         self::assertSame('Keep me', $stored->headingText, 'Partial updates keep other overrides.');
+    }
+
+    public function testMultisiteOverridesRespectTargetSiteAndSitePermissions(): void
+    {
+        $sites = Craft::$app->getSites();
+        $primary = $sites->getPrimarySite();
+        $secondary = new Site([
+            'groupId' => $primary->groupId,
+            'name' => 'MCP second site',
+            'handle' => 'mcpSecond' . StringHelper::randomString(6),
+            'language' => 'fr',
+            'hasUrls' => false,
+        ]);
+        self::assertTrue($sites->saveSite($secondary));
+        self::assertTrue(Craft::$app->getIsMultiSite(true));
+        self::assertTrue(Craft::$app->getIsMultiSite(true, true));
+        $project = TestProject::create([
+            new RatingField(['name' => 'Rating', 'handle' => 'rating', 'translationMethod' => RatingField::TRANSLATION_METHOD_SITE, 'allowEditorOverrides' => true]),
+        ], ['rating' => ['headingText' => 'Primary heading']]);
+        $entry = $project['entry'];
+        $handle = $project['fields']['rating']->handle;
+        $section = $entry->getSection();
+        $section->setSiteSettings([
+            ...array_values($section->getSiteSettings()),
+            new Section_SiteSettings(['siteId' => $secondary->id, 'hasUrls' => false]),
+        ]);
+        self::assertTrue(Craft::$app->getEntries()->saveSection($section));
+        self::assertTrue(Craft::$app->getElements()->saveElement(TestProject::reload($entry)));
+        $reloadSecondary = static fn() => Entry::find()->id($entry->id)->siteId($secondary->id)->status(null)->one();
+        self::assertNotNull($reloadSecondary(), 'The same entry must exist in the second site.');
+
+        $editor = $this->editor($project, save: true);
+        $permissions = Craft::$app->getUserPermissions()->getPermissionsByUserId((int)$editor->id);
+        self::assertTrue(Craft::$app->getUserPermissions()->saveUserPermissions((int)$editor->id, [
+            ...$permissions, "editSite:$primary->uid",
+        ]));
+        Craft::$app->getUser()->setIdentity(User::find()->id($editor->id)->status(null)->one());
+        self::assertFalse(Craft::$app->getUser()->getIdentity()->can("editSite:$secondary->uid"));
+        self::assertTrue(Craft::$app->getIsMultiSite());
+        self::assertSame($secondary->uid, $reloadSecondary()->getSite()->uid);
+        self::assertFalse(Craft::$app->getElements()->canSave($reloadSecondary(), Craft::$app->getUser()->getIdentity()), 'Native site permission must deny this user.');
+        try {
+            $this->tool()->update((int)$entry->id, $handle, ['headingText' => 'Denied'], (int)$secondary->id);
+            self::fail('Entry rights alone must not allow editing the second site.');
+        } catch (ToolCallException $e) {
+            self::assertStringContainsString('not editable', $e->getMessage());
+        }
+        self::assertSame('Primary heading', $reloadSecondary()->getFieldValue($handle)->headingText);
+
+        self::assertTrue(Craft::$app->getUserPermissions()->saveUserPermissions((int)$editor->id, [
+            ...$permissions, "editSite:$primary->uid", "editSite:$secondary->uid",
+        ]));
+        Craft::$app->getUser()->setIdentity(User::find()->id($editor->id)->status(null)->one());
+        $result = $this->tool()->update((int)$entry->id, $handle, ['headingText' => 'Second site heading'], (int)$secondary->id);
+        self::assertSame((int)$secondary->id, (int)$result['siteId']);
+        self::assertSame('Second site heading', $reloadSecondary()->getFieldValue($handle)->headingText);
+        self::assertSame('Primary heading', TestProject::reload($entry)->getFieldValue($handle)->headingText);
     }
 
     public function testIncompleteDraftOverrideSavesWithoutPublishing(): void

@@ -1,41 +1,45 @@
 # MCP support for Engagement fields
 
 ## Summary
-Agents can read Engagement totals and settings and save permitted overrides, including incomplete drafts and Rating SVG resets.
+Agents can read Engagement data and save permitted settings and overrides, with reproducible multisite, OAuth and Craft 5.12.0 checks.
 
 ## Changed
 
-- Native element tools return Rating, Likes and Favorites totals, effective settings and allowed override keys without voter identities; native configuration tools manage admin field settings.
-- Incomplete drafts now accept valid Engagement overrides while remaining unpublished; the canonical entry stays unchanged.
-- Resetting a Rating `customSvg` override with `null` now uses the valid field default, matching normal entry saves.
+- Native element tools return Rating, Likes and Favorites totals and effective settings without voter identities; native configuration tools retain admin settings permissions.
+- Entry overrides save directly with Craft permissions and validation, including incomplete drafts and Rating SVG resets; the previous two correctness findings were independently verified in turn six.
+- The remaining blocked checks now have retained runners: second-site save/denial coverage, a full Craft 5.12.0 install, and browser OAuth consent/PKCE followed by real HTTP MCP calls.
 
-Implementation: draft saves use Craft’s essentials scenario; ordinary entries retain live validation. Rating SVG validation resolves the default on a cloned field while preserving null in the patch. Permission checks and CP validators remain in place. Database regression tests cover both fixes; a unit test checks null preservation and rejection without a valid default.
+This pass changes tests and handoff documentation only. Multisite fixtures refresh both Craft site-count caches after creating a site. Compatibility testing copies the current source into a temporary dependency environment. OAuth uses the existing identity-checked browser setup and keeps generated tokens in memory.
 
 ## Risks
 
-- Both correctness findings are proposed fixed and await independent recheck; this fix pass does not close them.
-- Full Craft 5.12.0, OAuth browser consent/PKCE, and database-backed multisite, conditional/read-only layout and lower-role draft restrictions remain unverified. Prior HTTP scope/browser evidence is recorded in docs/passes.md and was not rerun for these two fixes.
-- Craft may cache rejected field settings in a session despite not saving them. Existing entry saves store effective settings, which may take effect when overrides are enabled later.
+- `correctness/blocked-check` is proposed fixed and needs independent recheck of the new verification harness.
+- Craft 5.12.0 pins advisory-affected dependencies (the compatibility resolution reports 10 advisories in two packages). Only the temporary CLI compatibility install uses `--no-security-blocking`; normal dependencies and policy are unchanged. Use a patched Craft release for a real site.
+- Craft may cache rejected field settings in a session despite not saving them. Existing entry saves store effective settings, which can take effect when overrides are enabled later.
 
 ## Verify
 
-- [ ] Run the integration command below: both new regression tests should pass.
-- [ ] On an incomplete saved draft, change the Rating heading through `engagement_update_overrides`; reload the draft and confirm the canonical entry is unchanged.
-- [ ] With a valid Rating field SVG default and a different entry SVG, send `{"customSvg": null}`; reload and confirm the field default is used.
+From this worktree, export `COMPOSE_PROJECT_NAME=engagement-mcp-support ENGAGEMENT_BROWSER_PORT=8099`, then run these sequentially:
+
+- [ ] `tests/docker/run integration McpIntegrationTest`: second-site writes require site access and leave the primary site's translated override unchanged.
+- [ ] `tests/docker/check-craft-512`: installs Craft 5.12.0 and passes 10 MCP cases, including dotted native tool names.
+- [ ] `ENGAGEMENT_OAUTH_PYTHON=/tmp/engagement-oauth-venv/bin/python PLAYWRIGHT_BROWSERS_PATH=/tmp/engagement-oauth-browsers tests/docker/check-mcp-oauth`: Chromium approves read/write/admin consent; wrong PKCE verifiers are rejected; HTTP scopes control reads, overrides and field settings. Prerequisite installation is in `tests/README.md`.
 
 ## Preview
 
-The shared devbox paths `/admin/engagement` and `/admin/settings/fields` at https://devbox.tail9f2cf6.ts.net:8443 run `main`; they are not evidence for this branch. No branch preview was deployed or browser-tested during this fix pass. Use the disposable Docker integration command below to exercise the current branch directly. Containers remain available; cleanup: `COMPOSE_PROJECT_NAME=engagement-mcp-support ENGAGEMENT_BROWSER_PORT=8099 tests/docker/run stop`.
+The OAuth runner starts the current branch's disposable site at `http://127.0.0.1:8099/admin/login` and exercises consent and `/admin/mcp/auth`, then stops the server. This loopback test server is not a persistent private preview. The shared devbox `/admin/engagement` and `/admin/settings/fields` paths at https://devbox.tail9f2cf6.ts.net:8443 load `main` and were not used as evidence. No branch deployment was performed. Remove this task's disposable containers with `COMPOSE_PROJECT_NAME=engagement-mcp-support ENGAGEMENT_BROWSER_PORT=8099 tests/docker/run stop`.
 
 ## Tests
 
-Commands run from this worktree with `COMPOSE_PROJECT_NAME=engagement-mcp-support ENGAGEMENT_BROWSER_PORT=8099`:
+Commands use the environment prefix above. Current-pass evidence:
 
-- `tests/docker/run integration` before fixes — reproduced exactly two errors: `Required cannot be blank` and `Custom Svg cannot be blank`; 19 other tests passed.
-- `tests/docker/run integration` after fixes — PASS, 21 tests / 94 assertions, Craft 5.12.3 + MySQL. Draft stays a draft, its incomplete field remains empty, canonical content stays unchanged, and SVG reset persists the field default.
-- `tests/docker/run root composer test:unit` — PASS, 61 tests / 218 assertions, PHP 8.2.36; includes all serializers, settings, authorization and override validation tests.
+- `tests/docker/check-craft-512` — PASS: full Craft 5.12.0 + MySQL, 10 tests / 77 assertions. Both native dotted names and plugin registration are checked; normal dependencies remain intact.
+- `ENGAGEMENT_OAUTH_PYTHON=/tmp/engagement-oauth-venv/bin/python PLAYWRIGHT_BROWSERS_PATH=/tmp/engagement-oauth-browsers tests/docker/check-mcp-oauth` — PASS: browser login and consent, state round-trip, wrong-verifier rejection, authorization-code exchange, structured reads, persisted override saves and direct scope denials for all three access levels on Craft 5.12.3.
+- `tests/docker/run root composer test:unit` — PASS: 61 tests / 218 assertions, PHP 8.2.36.
 - `tests/docker/run root vendor/bin/phpstan analyse --memory-limit=1G --no-progress` — PASS, no errors.
-- `tests/docker/run root vendor/bin/ecs check src/mcp tests/integration/McpIntegrationTest.php tests/unit/McpTest.php --no-progress-bar` — PASS.
-- `git diff --check` — PASS.
+- `tests/docker/run root vendor/bin/ecs check tests/integration/McpIntegrationTest.php tests/fixtures/mcp-oauth-setup.php --no-progress-bar` — PASS.
 
-Historical live HTTP and browser results are in docs/passes.md; they are not new checks of this fix.
+- `tests/docker/run integration` — PASS: Craft 5.12.3 + MySQL, 23 tests / 117 assertions, including second-site targeting and denied site permissions.
+- `git diff --check`, shell syntax checks and PHP helper lint — PASS.
+
+Prior browser/UI checks are historical; no UI changed in this pass.
