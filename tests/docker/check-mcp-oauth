@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Uses the same identity-checked, locked database and server lifecycle as the browser suite.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+export ENGAGEMENT_TEST_RUNTIME=docker
+export ENGAGEMENT_OAUTH_PYTHON=${ENGAGEMENT_OAUTH_PYTHON:-python3}
+node --input-type=module <<'JS'
+import setup from './tests/browser/global-setup.ts';
+import { execFileSync } from 'node:child_process';
+const teardown = await setup();
+try {
+  execFileSync('docker', ['compose', '-f', 'tests/docker/compose.yaml', 'exec', '-T',
+    '-e', 'CRAFT_DB_DATABASE=db_test', 'php', 'php', 'tests/fixtures/mcp-oauth-setup.php'], {stdio: 'inherit'});
+  execFileSync(process.env.ENGAGEMENT_OAUTH_PYTHON, ['tests/browser/mcp_oauth.py'], {stdio: 'inherit', env: process.env});
+} finally {
+  await teardown();
+}
+JS

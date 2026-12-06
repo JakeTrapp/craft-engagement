@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Full minimum-MCP-version install, isolated from the normal testbench dependencies.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+mkdir -p testbench
+lock=testbench/.test-run.lock
+mkdir "$lock" || { echo 'Another suite owns db_test; inspect testbench/.test-run.lock/owner.' >&2; exit 1; }
+echo "Craft 5.12.0 compatibility pid $$" > "$lock/owner"
+compat_dir=$(mktemp -d "$PWD/testbench/compat-512.XXXXXX")
+cleanup() { rm -rf "$compat_dir"; rm -f "$lock/owner"; rmdir "$lock"; }
+trap cleanup EXIT
+# Copy current files, including uncommitted test changes, rather than an old commit.
+tar -cf - composer.json src tests testbench/bin | tar -xf - -C "$compat_dir"
+tests/docker/run start
+docker compose -f tests/docker/compose.yaml run --rm --no-deps --user "$(id -u):$(id -g)" -e COMPOSER_HOME=/tmp/composer -v "$compat_dir:/workspace" php bash -s <<'PHP_CONTAINER'
+set -euo pipefail
+bash testbench/bin/materialize
+cd testbench
+php -r '$p = json_decode(file_get_contents("composer.json"), true); $p["require"]["craftcms/cms"] = "5.12.0"; file_put_contents("composer.json", json_encode($p, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));'
+# Historical-version tests intentionally install its advisory-affected SDK in this
+# disposable CLI-only container; no security policy or normal lockfile is changed.
+composer update --no-interaction --no-progress --no-security-blocking
+php bin/create-test-database.php
+vendor/bin/codecept build
+vendor/bin/codecept run integration McpIntegrationTest
+PHP_CONTAINER

@@ -85,6 +85,10 @@ class Plugin extends BasePlugin
         }
 
         $this->attachEventHandlers();
+        // Keep Craft 5.0–5.11 compatible: MCP classes are only available from 5.12.
+        if (class_exists(\craft\mcp\serializers\ElementSerializer::class)) {
+            \jtdev\craftengagement\mcp\Integration::register();
+        }
 
         // Any code that creates an element query or loads Twig should be deferred until
         // after Craft is fully initialized, to avoid conflicts with other plugins/modules

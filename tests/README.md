@@ -115,3 +115,36 @@ Use `npm run test:browser:headed` to watch the run. Screenshots and traces for f
 The testbench front-end template is `tests/environment/testbench/templates/samples/_entry.twig`.
 
 `ddev stop` stops the containers when you're done.
+
+## MCP verification gaps
+
+Run these sequentially; they share the marked `db_test` database and suite lock.
+Set `COMPOSE_PROJECT_NAME=engagement-mcp-support ENGAGEMENT_BROWSER_PORT=8099` for this task's containers.
+
+- `tests/docker/run integration McpIntegrationTest` covers native registration/serialization,
+  persisted settings/overrides, incomplete drafts, SVG reset, and second-site permissions.
+- `tests/docker/check-craft-512` creates a separate temporary copy of the current source,
+  installs **Craft 5.12.0** and runs the MCP integration tests. It removes that copy on exit
+  and leaves the normal testbench dependencies unchanged. This historical release pins an
+  advisory-affected MCP SDK; only this disposable CLI compatibility install uses Composer's
+  `--no-security-blocking`. It does not change the repository's dependency/security policy.
+- `tests/docker/check-mcp-oauth` recreates/seeds the test database using the browser suite's
+  existing safety checks, starts its loopback web server, registers a public OAuth client,
+  signs in through Chromium and approves read/write/admin consent with S256 PKCE. It checks
+  wrong-verifier rejection, authorization-code exchange, structured reads and HTTP tool scope
+  enforcement, then stops the server and deletes the generated fixture. Tokens stay in memory;
+  browser traces are disabled for this credential-bearing check.
+
+The OAuth check needs Node 22.18+ (native TypeScript support for the existing setup) and
+Python Playwright. One-time setup in a disposable virtual environment:
+
+```bash
+python3 -m venv /tmp/engagement-oauth-venv
+/tmp/engagement-oauth-venv/bin/pip install playwright==1.65.2
+PLAYWRIGHT_BROWSERS_PATH=/tmp/engagement-oauth-browsers /tmp/engagement-oauth-venv/bin/playwright install chromium
+ENGAGEMENT_OAUTH_PYTHON=/tmp/engagement-oauth-venv/bin/python \
+  PLAYWRIGHT_BROWSERS_PATH=/tmp/engagement-oauth-browsers tests/docker/check-mcp-oauth
+```
+
+No shared preview or production site is used by these checks. The OAuth check regenerates keys
+only after verifying the disposable database marker; never run its setup helper against another site.
