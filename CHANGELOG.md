@@ -1,4 +1,13 @@
 # Release Notes for Engagement
+## 1.2.0 - 2026-12-06
+
+### Added
+- MCP support for Craft 5.12 and later. AI agents connected to Craft's MCP server can read Rating, Likes and Favorites totals (rating average and count, like and dislike counts, favorite count) and each field's effective settings through Craft's element tools. No voter data is included.
+- Added the `engagement_update_overrides` MCP tool, which saves per-entry editor overrides. It requires control panel access, permission to save the entry, and an editable field, and it validates input the same way the control panel does.
+- Engagement field settings can be read and changed through Craft's own MCP configuration tools, with the same admin rules and validation as the control panel.
+
+On Craft versions before 5.12, no MCP features are registered and the plugin works as before.
+
 ## 1.1.0 - 2026-11-24
 
 > [!IMPORTANT]
